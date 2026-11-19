@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bunny playground</title>
+<!--
+  The real site bunny (assets/bunny2d.js: same physics, brain and interactions), drawn in 3D
+  (assets/bunny3d.js + bunny-anims.js). The sprite is still there but invisible, so grabbing, petting
+  etc. work exactly as on the site; the Animator turns the bunny's state (window.bunny.state, from
+  bunny2d.js) and the cursor into a pose.
+  ?embed: inside the bunny lab (no top bar; theme, mirror trick and tweaks follow the lab's).
+-->
+<script>
+  const embed = new URLSearchParams(location.search).has("embed");
+  try {
+    sessionStorage.setItem("bunny-debug", "1");                       // turns on window.bunny.state + the debug panel
+    document.documentElement.dataset.theme = (embed && localStorage.getItem("bunny-lab-theme")) || localStorage.getItem("theme") || "light";
+  } catch {}
+  if (embed) document.documentElement.classList.add("embed");
+</script>
+<link rel="stylesheet" href="/assets/style.css">
+<style>
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 16px; font-size: 14px; }
+  .bar button { font: inherit; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; }
+  .bar .muted { color: var(--muted); font-size: 12px; }
+  .embed .bar { display: none; }
+  /* a small canvas that follows the bunny (a full-window one would cost a huge antialiased buffer) */
+  #view3d { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 6; will-change: transform; }
+  .hare-sprite img { opacity: 0; }                                    /* still grabbable, just not drawn */
+  :root[data-theme="dark"] #view3d { filter: brightness(0.646); }    /* same as the sprite */
+</style>
+</head>
+<body>
+  <div class="bar">
+    <a href="./">← bunny lab</a>
+    <button id="theme"></button>
+    <label><input type="checkbox" id="mirror" checked> mirror trick when turning</label>
+    <span class="muted">Same bunny as the site: grab, throw, pet, <kbd>K</kbd> drops a carrot. The panel on the left sets its mood.</span>
+  </div>
+  <canvas id="view3d"></canvas>
+  <script src="/assets/bunny2d.js"></script>
+  <script type="module">
+  import { loadRig, BunnyView, facingYaw } from "/assets/bunny3d.js";
+  import { Animator, tweaks } from "/assets/bunny-anims.js";
+
+  const root = document.documentElement;
+  const $ = (id) => document.getElementById(id);
+  const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  const setTheme = (t) => { root.dataset.theme = t; $("theme").textContent = t === "dark" ? "dark · switch to light" : "light · switch to dark"; save("theme", t); };
+  $("theme").onclick = () => setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+  if (!root.classList.contains("embed")) setTheme(root.dataset.theme || "light");   // embedded: the lab sets it
+  try { $("mirror").checked = localStorage.getItem("bunny-play-mirror") !== "0"; } catch {}
+  $("mirror").onchange = () => save("bunny-play-mirror", $("mirror").checked ? "1" : "0");
+  // knob tweaks from the bunny lab (and the lab's theme / mirror trick when embedded in it)
+  const loadTweaks = () => {
+    for (const k of Object.keys(tweaks)) delete tweaks[k];
+    try { Object.assign(tweaks, JSON.parse(localStorage.getItem("bunny-tweaks")) || {}); } catch {}
+  };
+  loadTweaks();
+  addEventListener("storage", (e) => {
+    if (e.key === "bunny-tweaks") loadTweaks();
+    if (e.key === "bunny-play-mirror") $("mirror").checked = e.newValue !== "0";
+    if (e.key === "bunny-lab-theme" && root.classList.contains("embed")) root.dataset.theme = e.newValue;
+  });
+
+  const W = 35;                                    // the sprite's width = px per bunny unit
+  const rig = await loadRig("/assets/bunny-rig.bin");
+  const canvas = $("view3d"), BOX = 4 * W;              // canvas size, px
+  canvas.style.width = canvas.style.height = `${BOX}px`;
+  const view = new BunnyView(canvas, rig);
+  const anim = new Animator();
+
+  // the cursor: where, how fast, how long it has been still
+  const cursor = { x: -1e4, y: -1e4, speed: 0, still: 0, seen: false, t: 0 };
+  addEventListener("pointermove", (e) => {
+    const now = performance.now(), dt = Math.max(1, now - cursor.t);
+    if (cursor.seen) cursor.speed = 0.6 * cursor.speed + 0.4 * Math.hypot(e.clientX - cursor.x, e.clientY - cursor.y) / dt;
+    Object.assign(cursor, { x: e.clientX, y: e.clientY, t: now, seen: true });
+  }, { capture: true });
+
+  let last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const st = window.bunny?.state;
+    if (!st) return;
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (now - cursor.t > 100) cursor.speed *= Math.exp(-dt * 8);
+    cursor.still = now - cursor.t;
+    const x = st.left + W / 2;
+    const headX = x + (st.facing < 0 ? -0.3 : 0.3) * W, headY = st.floor + st.y - 0.7 * W;
+    const { pose, turn } = anim.update(st, { t: now / 1000, dt, cursor, head: [headX, headY] });
+    const f = facingYaw(turn, $("mirror").checked);
+    pose.yaw += f.yaw;
+    // the canvas (BOX px square) is centred on the bunny's middle, which flips and swings turn about;
+    // its corner snaps to whole device pixels (a fractional offset would blur it), and the fraction
+    // goes into where the bunny is drawn inside it, so it still moves smoothly
+    const feet = st.floor + st.y, cy = feet - 0.45 * W, dpr = devicePixelRatio || 1;
+    const snap = (v) => Math.round(v * dpr) / dpr;
+    const left = snap(x - BOX / 2), top = snap(cy - BOX / 2);
+    canvas.style.transform = `translate(${left}px, ${top}px)`;
+    view.draw(pose, { x: x - left, floor: feet - top, unit: W, mirror: f.mirror });
+  }
+  requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

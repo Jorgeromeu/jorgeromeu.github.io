@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bunny lab</title>
+<!--
+  Dev page for the 3D bunny (local only; not linked from the site).
+  Overview:  every clip in /assets/bunny-anims.js at once.
+  Clips:     one clip, frame by frame, with sliders for its knobs and per-parameter offsets. Tweaks are
+             saved in this browser (localStorage "bunny-tweaks") and also drive the game's Animator
+             (Reactions + Play) for clips marked "game". "Copy tweaks" gives you the numbers to put in the code.
+  Reactions: the game's procedural animation (Animator) on a still bunny: pick a mood and situation and
+             move the mouse over the stage (it looks at the cursor, flattens its ears, sniffs it...).
+  Play:      play.html, the site's bunny (physics, brain, interactions) drawn in 3D.
+  Rig:       the rig in /assets/bunny-rig.bin: vertex weights, pivots, and a slider per pose parameter.
+-->
+<style>
+  :root {
+    --bg: #fafaf8; --fg: #222; --muted: #777; --line: #e2e0dc; --panel: #fff; --accent: #c97a43;
+    --shadow: rgba(0, 0, 0, 0.35); --sprite-filter: none;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1b1b1d; --fg: #e8e8e8; --muted: #999; --line: #333; --panel: #232326;
+    --shadow: rgba(0, 0, 0, 0.7); --sprite-filter: brightness(0.646);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  a { color: var(--accent); }
+  code { font-size: 12px; }
+  main { display: grid; grid-template-columns: 230px 1fr; height: 100vh; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; height: auto; } }
+
+  /* sidebar */
+  aside { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  aside header { padding: 16px 16px 8px; }
+  h1 { font-size: 16px; margin: 0; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .nav { display: grid; gap: 1px; padding: 0 8px; }
+  .nav button, .list button {
+    width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit;
+    padding: 5px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 6px;
+  }
+  .nav button:hover, .list button:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+  .nav button[aria-current], .list button[aria-current] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .nav small { margin-left: auto; color: var(--muted); }
+  .side-scroll { flex: 1; overflow: auto; padding: 12px 8px; border-top: 1px solid var(--line); margin-top: 8px; }
+  .side-scroll h2 { padding: 0 8px; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list small { color: var(--muted); margin-left: auto; font-size: 11px; }
+  .list i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .badge { font-size: 10px; line-height: 14px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); font-style: normal; flex: none; }
+  .badge.tweaked { border-color: var(--accent); color: var(--accent); }
+  aside footer { border-top: 1px solid var(--line); padding: 10px 16px; display: grid; gap: 4px; font-size: 13px; }
+
+  /* views */
+  section.view { padding: 16px; min-width: 0; overflow: auto; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; }
+  @media (max-width: 1050px) { .split { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .stage { position: relative; height: 440px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; filter: var(--sprite-filter); }
+  .floor { position: absolute; left: 0; right: 0; bottom: 60px; border-top: 1px solid var(--line); }
+  .shadow {
+    position: absolute; bottom: 60px; height: 6px; transform-origin: 50% 100%; pointer-events: none;
+    background: radial-gradient(50% 100% at 50% 100%, var(--shadow), transparent);
+  }
+  .stage .hint { position: absolute; left: 12px; top: 10px; pointer-events: none; }
+  #reactStage { cursor: crosshair; }
+  .card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 12px; display: grid; gap: 10px; }
+  .card h3 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .card h3 .sp { flex: 1; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .controls label { display: inline-flex; gap: 6px; align-items: center; }
+  button.btn {
+    font: inherit; font-size: 13px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--panel); color: inherit; cursor: pointer;
+  }
+  button.btn:hover { border-color: var(--muted); }
+  .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  .seg button { font: inherit; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); }
+  input[type=range] { width: 140px; accent-color: var(--accent); }
+  .scrub { display: flex; gap: 10px; align-items: center; }
+  .scrub input { flex: 1; width: auto; }
+  .note { min-height: 1.4em; }
+  pre { margin: 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+  .sliders { display: grid; grid-template-columns: 96px 1fr 44px; gap: 3px 8px; align-items: center; font-size: 12px; }
+  .sliders input { width: 100%; }
+  .sliders output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sliders .changed + input + output, .sliders label.changed { color: var(--accent); }
+  details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  details .sliders { margin-top: 8px; }
+
+  /* overview */
+  .grid-wrap { position: relative; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+  .tile {
+    position: relative; height: 190px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    cursor: pointer; text-align: left; font: inherit; color: inherit; padding: 0;
+  }
+  .tile:hover { border-color: var(--accent); }
+  .tile .lbl { position: absolute; left: 10px; right: 10px; bottom: 7px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .tile .lbl small { margin-left: auto; color: var(--muted); }
+  .tile::before { content: ""; position: absolute; left: 0; right: 0; bottom: 30px; border-top: 1px solid var(--line); }
+  #gridCanvas { position: absolute; left: 0; top: 0; pointer-events: none; filter: var(--sprite-filter); }
+
+  /* play */
+  #playView { padding: 0; overflow: hidden; }
+  #playFrame { display: block; width: 100%; height: 100%; border: 0; }
+
+  /* rig */
+  #rigCanvas { display: block; width: 100%; height: 540px; border: 1px solid var(--line); border-radius: 8px; cursor: grab; background: var(--panel); }
+  .ramp { width: 140px; height: 10px; border-radius: 2px; background: linear-gradient(90deg, #9a958e, #e0a33c, #d2452f); display: inline-block; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<main>
+  <aside>
+    <header>
+      <h1>Bunny lab</h1>
+      <div class="muted">clips: <code>assets/bunny-anims.js</code></div>
+    </header>
+    <nav class="nav" id="nav">
+      <button data-view="overview">Overview <small>all clips</small></button>
+      <button data-view="clip">Clips <small>scrub &amp; tweak</small></button>
+      <button data-view="react">Reactions <small>mouse</small></button>
+      <button data-view="play">Play <small>the game</small></button>
+      <button data-view="rig">Rig <small>weights</small></button>
+    </nav>
+    <div class="side-scroll">
+      <div id="sideClips"><h2>Clips</h2><ul class="list" id="clipList"></ul></div>
+      <div id="sideRig"><h2>Weight maps</h2><ul class="list" id="mapList"></ul></div>
+    </div>
+    <footer>
+      <label><input type="checkbox" id="dark"> dark</label>
+      <label title="when turning around, rotate only to face the viewer and draw the rest mirrored"><input type="checkbox" id="mirror"> mirror trick</label>
+      <button class="btn" id="copyAll" title="every tweak you've made, as text to put in the code">copy tweaks</button>
+    </footer>
+  </aside>
+
+  <!-- ============================================================ overview -->
+  <section class="view" id="overview">
+    <div class="controls" style="margin-bottom:12px">
+      <span class="muted">Every clip, looping. Click one to scrub and tweak it.</span>
+      <label style="margin-left:auto">speed <input type="range" id="gridSpeed" min="0.1" max="2" step="0.05" value="1"></label>
+    </div>
+    <div class="grid-wrap" id="gridWrap">
+      <div class="grid" id="grid"></div>
+      <canvas id="gridCanvas"></canvas>
+    </div>
+  </section>
+
+  <!-- ============================================================ one clip -->
+  <section class="view" id="clipView">
+    <div class="split">
+      <div class="col">
+        <div class="stage" id="stage">
+          <div class="floor"></div>
+          <div class="shadow" id="shadow"></div>
+          <canvas id="liveCanvas"></canvas>
+        </div>
+        <div class="note" id="note"></div>
+        <div class="scrub">
+          <button class="btn" id="play">Pause</button>
+          <input type="range" id="frame" min="0" max="0" value="0">
+          <span id="frameNo" class="muted">0 / 0</span>
+        </div>
+        <div class="controls">
+          <label>speed <input type="range" id="speed" min="0.1" max="2" step="0.05" value="1"> <span id="speedV" class="muted">1.00×</span></label>
+          <label>size <select id="size"><option value="1">site (1×)</option><option value="2">2×</option><option value="4">4×</option><option value="6">6×</option></select></label>
+          <label><input type="checkbox" id="loop"> loop</label>
+          <label><input type="checkbox" id="root"> root motion</label>
+          <label><input type="checkbox" id="right"> face right</label>
+          <button class="btn" id="toRig" title="open this frame's pose in the Rig view">pose → rig</button>
+        </div>
+        <div class="muted"><kbd>space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> step · <kbd>↑</kbd><kbd>↓</kbd> clip · <kbd>f</kbd> facing</div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h3>Tweak <span class="sp"></span><button class="btn" id="clipReset">reset</button></h3>
+          <div id="gameNote" class="muted"></div>
+          <div class="sliders" id="knobs"></div>
+          <details id="offsetsBox">
+            <summary>offset any parameter</summary>
+            <div class="sliders" id="offsets"></div>
+          </details>
+          <div class="muted">double-click a slider to reset it</div>
+        </div>
+        <div class="card">
+          <h3>Pose at this frame</h3>
+          <pre id="params"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ reactions -->
+  <section class="view" id="reactView">
+    <div class="split">
+      <div class="col">
+        <div class="stage" id="reactStage">
+          <div class="floor"></div>
+          <div class="shadow" id="reactShadow"></div>
+          <canvas id="reactCanvas"></canvas>
+          <div class="hint muted">move the mouse around it: above, behind, close to its nose, fast and slow</div>
+        </div>
+        <div class="muted" id="reactNote">The game's Animator (procedural, not a clip) on a bunny that stays put. In the game the physics moves it around as well: see Play.</div>
+      </div>
+      <div class="col">
+        <div class="card">
+          <h3>Mood</h3>
+          <div class="seg" id="moodSeg">
+            <button data-v="terrified">terrified</button><button data-v="scared">scared</button><button data-v="neutral">neutral</button>
+            <button data-v="friendly">friendly</button><button data-v="playful">playful</button>
+          </div>
+          <h3>Doing</h3>
+          <div class="seg" id="sitSeg">
+            <button data-v="standing">standing</button><button data-v="held">held</button><button data-v="asleep">asleep</button>
+            <button data-v="eating">eating</button><button data-v="aiming">aiming a jump</button><button data-v="purring">being petted</button>
+          </div>
+          <div class="controls">
+            <button class="btn" id="reactTurn">turn around</button>
+            <button class="btn" id="reactWiggle">wiggle</button>
+            <label>size <select id="reactSize"><option value="2">2×</option><option value="4">4×</option><option value="6">6×</option></select></label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Neck limits <span class="sp"></span><button class="btn" id="neckReset">reset</button></h3>
+          <div class="muted">the head eases into these, wherever the cursor is; past them it turns around (after a moment)</div>
+          <div class="sliders" id="neckKnobs"></div>
+        </div>
+        <div class="card" id="reactKnobsCard">
+          <h3>Tweak <span class="sp"></span><span class="muted" id="reactKnobsClip"></span></h3>
+          <div class="sliders" id="reactKnobs"></div>
+        </div>
+        <div class="card">
+          <h3>Pose</h3>
+          <pre id="reactParams"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ play -->
+  <section class="view" id="playView">
+    <iframe id="playFrame" title="the site's bunny, in 3D"></iframe>
+  </section>
+
+  <!-- ============================================================ rig -->
+  <section class="view" id="rigView">
+    <div class="split">
+      <div class="col">
+        <canvas id="rigCanvas"></canvas>
+        <div class="controls">
+          <label><input type="checkbox" id="rigPivots" checked> pivots &amp; ear axes (rest)</label>
+          <label><input type="checkbox" id="rigWire"> wireframe</label>
+          <button class="btn" id="rigSide">side view</button>
+          <span class="muted">drag to orbit · scroll to zoom</span>
+        </div>
+        <div class="muted" id="rigLegend"></div>
+      </div>
+      <div class="card">
+        <h3>Pose <span class="sp"></span><button class="btn" id="poseReset">reset</button></h3>
+        <div class="muted">double-click a slider to zero it</div>
+        <div class="sliders" id="sliders"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { loadRig, BunnyView, POSE, facingYaw } from "/assets/bunny3d.js";
+import { CLIPS, SETTINGS, sampleClip, tweaks, knobValues, knobDefs, Animator } from "/assets/bunny-anims.js";
+
+const UNIT = 35;   // px per bunny height on the site
+const FLOOR = 60;  // stage px below the floor line
+const $ = (id) => document.getElementById(id);
+const rig = await loadRig("/assets/bunny-rig.bin");
+const names = Object.keys(CLIPS);
+
+// ---------------------------------------------------------------- settings (remembered per browser)
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const pref = store.get("bunny-lab", {});
+const save = () => store.set("bunny-lab", pref);
+const bindCheck = (id, def, then) => {
+  $(id).checked = pref[id] ?? def;
+  $(id).addEventListener("change", () => { pref[id] = $(id).checked; save(); then?.(); });
+};
+bindCheck("root", true); bindCheck("right", false);
+bindCheck("mirror", true, () => { try { localStorage.setItem("bunny-play-mirror", $("mirror").checked ? "1" : "0"); } catch {} });
+$("size").value = pref.size || "4"; $("size").onchange = () => { pref.size = $("size").value; save(); };
+$("reactSize").value = pref.reactSize || "4"; $("reactSize").onchange = () => { pref.reactSize = $("reactSize").value; save(); };
+$("speed").value = pref.speed || 1;
+$("speed").oninput = () => { $("speedV").textContent = `${(+$("speed").value).toFixed(2)}×`; pref.speed = +$("speed").value; save(); };
+$("speed").oninput();
+$("gridSpeed").value = pref.gridSpeed || 1; $("gridSpeed").oninput = () => { pref.gridSpeed = +$("gridSpeed").value; save(); };
+$("dark").checked = pref.dark ?? matchMedia("(prefers-color-scheme: dark)").matches;
+const setDark = () => {
+  const theme = $("dark").checked ? "dark" : "light";
+  document.documentElement.dataset.theme = theme; pref.dark = $("dark").checked; save();
+  try { localStorage.setItem("bunny-lab-theme", theme); } catch {}      // the embedded playground follows it
+};
+$("dark").onchange = setDark; setDark();
+
+// ---------------------------------------------------------------- tweaks (shared with play.html)
+Object.assign(tweaks, store.get("bunny-tweaks", {}));
+const RANGES = {   // pose parameter ranges (the Rig sliders; offsets use the same scale)
+  squash: [0.75, 1.2, 0.01], plant: [0, 1, 0.01], bend: [-20, 20], head_pitch: [-30, 30], head_yaw: [-45, 45], head_roll: [-30, 30],
+  ears: [-50, 60], ear_flop: [-20, 60], ear_spread: [-30, 30], ear_lag: [-40, 40], hind: [-20, 40], front: [-30, 30], tail: [-30, 30],
+  yaw: [-180, 180], pitch: [-180, 180], roll: [-90, 90],
+};
+const decimals = (step) => (step >= 1 ? 0 : Math.max(0, -Math.floor(Math.log10(step) + 1e-9)));
+const knobStep = (d) => d.step ?? (Number.isInteger(d.v) && Number.isInteger(d.min) && Number.isInteger(d.max) ? 1 : (d.max - d.min) / 100);
+function setTweak(clip, kind, key, v) {
+  const t = (tweaks[clip] ??= {}), m = (t[kind] ??= {});
+  if (v === null) delete m[key]; else m[key] = v;
+  if (!Object.keys(m).length) delete t[kind];
+  if (!Object.keys(t).length) delete tweaks[clip];
+  store.set("bunny-tweaks", tweaks);
+  markTweaked();
+}
+const isTweaked = (n) => !!tweaks[n];
+// one slider row: label, range, value; double-click resets
+function sliderRow(box, { label, min, max, step, value, def, onInput }) {
+  const l = document.createElement("label"), input = document.createElement("input"), out = document.createElement("output");
+  l.textContent = label;
+  Object.assign(input, { type: "range", min, max, step, value });
+  const dp = decimals(step);
+  const sync = () => { out.textContent = (+input.value).toFixed(dp); l.classList.toggle("changed", Math.abs(+input.value - def) > step / 2); };
+  input.oninput = () => { sync(); onInput(+input.value, Math.abs(+input.value - def) <= step / 2); };
+  input.ondblclick = () => { input.value = def; input.oninput(); };
+  sync();
+  box.append(l, input, out);
+  return input;
+}
+function renderKnobs(box, clipName) {
+  box.replaceChildren();
+  const knobs = knobDefs(clipName), now = knobValues(clipName);
+  for (const [k, d] of Object.entries(knobs)) {
+    const step = knobStep(d);
+    sliderRow(box, { label: d.label || k, min: d.min, max: d.max, step, value: now[k], def: d.v,
+      onInput: (v, isDef) => setTweak(clipName, "knobs", k, isDef ? null : v) });
+  }
+  return Object.keys(knobs).length;
+}
+function tweakText() {
+  const fmt = (v) => +(+v).toFixed(3);
+  const lines = [];
+  for (const [n, t] of Object.entries(tweaks)) {
+    const defs = knobDefs(n);
+    if (!CLIPS[n] && !SETTINGS[n]) continue;
+    lines.push(`${n}${SETTINGS[n] ? " (Animator setting)" : ""}:`);
+    for (const [k, v] of Object.entries(t.knobs || {})) lines.push(`  knob ${k}: ${fmt(defs[k]?.v)} -> ${fmt(v)}`);
+    for (const [k, v] of Object.entries(t.offsets || {})) lines.push(`  ${k}: ${v >= 0 ? "+" : ""}${fmt(v)} on every frame`);
+  }
+  return lines.join("\n") || "(no tweaks)";
+}
+$("copyAll").onclick = async () => {
+  const text = tweakText();
+  try { await navigator.clipboard.writeText(text); $("copyAll").textContent = "copied ✓"; }
+  catch { prompt("Tweaks:", text); }
+  setTimeout(() => ($("copyAll").textContent = "copy tweaks"), 1500);
+};
+
+// ---------------------------------------------------------------- views
+const VIEWS = { overview: "overview", clip: "clipView", react: "reactView", play: "playView", rig: "rigView" };
+let view = "overview";
+function show(v) {
+  view = v in VIEWS ? v : "overview";
+  for (const [k, id] of Object.entries(VIEWS)) $(id).hidden = k !== view;
+  $("nav").querySelectorAll("button").forEach((b) => b.toggleAttribute("aria-current", b.dataset.view === view));
+  $("sideClips").hidden = !(view === "overview" || view === "clip");
+  $("sideRig").hidden = view !== "rig";
+  if (view === "play" && !$("playFrame").src) $("playFrame").src = "play.html?embed";
+  if (view === "react") renderReactKnobs();
+  pref.view = view; save();
+}
+$("nav").onclick = (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); };
+
+// draws a bunny on a stage: feet at the middle of the floor line; root motion moves it and its shadow
+function drawOnStage(bv, stage, shadow, pose, u, mirror) {
+  const W = stage.clientWidth, H = stage.clientHeight, cx = W / 2;
+  bv.draw(pose, { x: cx, floor: H - FLOOR, unit: u, mirror });
+  const ry = pose.rootY || 0, along = (pose.rootX || 0) * (mirror ? 1 : -1) * Math.cos((pose.yaw || 0) * Math.PI / 180);
+  const k = 1 / (1 + ry * 3);
+  Object.assign(shadow.style, { left: `${cx + along * u - u / 2}px`, width: `${u}px`, transform: `scaleX(${k})`, opacity: 0.2 + 0.8 * k });
+}
+const poseText = (p) => Object.entries(p).filter(([k, v]) => Math.abs(v - (POSE[k] ?? 0)) > 1e-3)
+  .map(([k, v]) => `${k.padEnd(11)} ${(+v).toFixed(k === "squash" || k.startsWith("root") || k === "plant" ? 3 : 1)}`).join("\n");
+
+// ================================================================ clip list (sidebar)
+for (const n of names) {
+  const li = document.createElement("li"), b = document.createElement("button");
+  const c = CLIPS[n];
+  b.innerHTML = `${n}${c.game ? ` <i class="badge" title="its knobs also drive the game: ${c.game}">game</i>` : ""}<small>${c.frames}f${c.loop ? " ⟳" : ""}</small>`;
+  b.onclick = () => { select(n); show("clip"); }; b.dataset.k = n;
+  li.append(b); $("clipList").append(li);
+}
+function markTweaked() {
+  $("clipList").querySelectorAll("button").forEach((b) => b.querySelector(".badge")?.classList.toggle("tweaked", isTweaked(b.dataset.k)));
+  document.querySelectorAll(".tile").forEach((t) => t.querySelector(".dot").hidden = !isTweaked(t.dataset.k));
+}
+
+// ================================================================ OVERVIEW: every clip on one canvas
+const gridView = new BunnyView($("gridCanvas"), rig);
+for (const n of names) {
+  const b = document.createElement("button");
+  b.className = "tile"; b.dataset.k = n;
+  b.innerHTML = `<span class="lbl">${n} <i class="badge tweaked dot" hidden>tweaked</i><small>${CLIPS[n].frames}f</small></span>`;
+  b.onclick = () => { select(n); show("clip"); };
+  $("grid").append(b);
+}
+let gt = 0;
+function drawGrid(dt) {
+  gt += dt * 30 * +$("gridSpeed").value;
+  const wrap = $("gridWrap"), cv = $("gridCanvas");
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  if (cv.style.width !== `${w}px` || cv.style.height !== `${h}px`) Object.assign(cv.style, { width: `${w}px`, height: `${h}px` });
+  const base = wrap.getBoundingClientRect();
+  let first = true;
+  for (const tile of $("grid").children) {
+    const r = tile.getBoundingClientRect(), c = CLIPS[tile.dataset.k];
+    if (r.bottom < 0 || r.top > innerHeight) continue;                 // scrolled away
+    const f = c.loop ? gt % c.frames : Math.min(c.frames - 1, gt % (c.frames + 24));   // one-shots hold, then replay
+    const pose = sampleClip(c, Math.floor(f));
+    pose.rootX = 0; pose.rootY = (pose.rootY || 0) * (pose.plant === 0 ? 1 : 0.5);   // jumps at half height, to fit
+    const fy = facingYaw(((pose.yaw || 0) % 360 + 360) % 360, $("mirror").checked);
+    pose.yaw = fy.yaw;
+    const u = Math.min(r.width * 0.34, (r.height - 40) / 2.5);
+    gridView.draw(pose, { x: r.left - base.left + r.width / 2, floor: r.bottom - base.top - 31, unit: u, mirror: fy.mirror, clear: first });
+    first = false;
+  }
+}
+
+// ================================================================ CLIP: one clip, scrub + tweak
+const live = new BunnyView($("liveCanvas"), rig);
+let name, clip, t = 0, playing = true, last = performance.now();
+function select(n) {
+  name = n; clip = CLIPS[n]; t = 0; playing = true; pref.clip = n; save();
+  $("clipList").querySelectorAll("button").forEach((b) => b.toggleAttribute("aria-current", b.dataset.k === n));
+  $("loop").checked = !!clip.loop;
+  $("frame").max = clip.frames - 1;
+  $("note").textContent = clip.note || "";
+  renderTweaks();
+}
+function renderTweaks() {
+  const nk = renderKnobs($("knobs"), name);
+  $("gameNote").innerHTML = clip.game
+    ? `Also used in the game (<b>${clip.game}</b>): try it in Reactions or Play.`
+    : nk ? "Only used in this clip (the game moves it with physics)." : "No knobs on this clip: offset any parameter below.";
+  // per-parameter offsets: added on top of the clip at every frame
+  const box = $("offsets"); box.replaceChildren();
+  const off = tweaks[name]?.offsets || {};
+  for (const [k, [lo, hi, step = 1]] of Object.entries(RANGES)) {
+    if (k === "plant") continue;
+    const span = (hi - lo) / 2;
+    sliderRow(box, { label: k, min: -span / 2, max: span / 2, step, value: off[k] ?? 0, def: 0,
+      onInput: (v, isDef) => setTweak(name, "offsets", k, isDef ? null : v) });
+  }
+  if (Object.keys(off).length) $("offsetsBox").open = true;
+}
+$("clipReset").onclick = () => { delete tweaks[name]; store.set("bunny-tweaks", tweaks); markTweaked(); renderTweaks(); };
+const frameNo = () => Math.min(clip.frames - 1, Math.floor(t));
+function drawClip() {
+  const i = frameNo(), p = sampleClip(clip, i);
+  const u = UNIT * +$("size").value;
+  const pose = { ...p };
+  if (!$("root").checked) { pose.rootX = 0; pose.rootY = 0; }
+  // facing: the clip's own yaw (e.g. the turn), plus 180 to face right; the mirror trick avoids the far side
+  const total = ((pose.yaw || 0) + ($("right").checked ? 180 : 0)) % 360;
+  const f = $("mirror").checked ? facingYaw(total) : { yaw: total, mirror: false };
+  pose.yaw = f.yaw;
+  drawOnStage(live, $("stage"), $("shadow"), pose, u, f.mirror);
+  $("frame").value = i;
+  $("frameNo").textContent = `${i} / ${clip.frames - 1}`;
+  $("play").textContent = playing ? "Pause" : "Play";
+  $("params").textContent = poseText(p);
+}
+$("play").onclick = () => { playing = !playing; };
+$("frame").oninput = () => { playing = false; t = +$("frame").value; };
+$("toRig").onclick = () => { const p = sampleClip(clip, frameNo()); setSliders({ ...p, rootX: 0, rootY: 0 }); show("rig"); };
+addEventListener("keydown", (e) => {
+  if (view !== "clip" || e.target.tagName === "SELECT" || e.target.type === "range") return;
+  const n = clip.frames;
+  if (e.key === " ") { playing = !playing; e.preventDefault(); }
+  else if (e.key === "ArrowRight") { playing = false; t = (frameNo() + 1) % n; }
+  else if (e.key === "ArrowLeft") { playing = false; t = (frameNo() - 1 + n) % n; }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const j = names.indexOf(name) + (e.key === "ArrowDown" ? 1 : -1);
+    select(names[(j + names.length) % names.length]); e.preventDefault();
+  } else if (e.key === "f") { $("right").checked = !$("right").checked; $("right").dispatchEvent(new Event("change")); }
+});
+
+// ================================================================ REACTIONS: the game's Animator, cursor-driven
+const reactView = new BunnyView($("reactCanvas"), rig);
+const animator = new Animator();
+const react = { mood: pref.reactMood || "neutral", sit: pref.reactSit || "standing", facing: -1, wiggleAt: -1e4, behindSince: 0, hopAt: -1e4 };
+const rc = { x: 0, y: 0, t: 0, speed: 0, seen: false };      // cursor, in stage px
+$("reactStage").addEventListener("pointermove", (e) => {
+  const r = $("reactStage").getBoundingClientRect(), now = performance.now();
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  if (rc.seen) rc.speed = 0.6 * rc.speed + 0.4 * Math.hypot(x - rc.x, y - rc.y) / Math.max(1, now - rc.t);
+  Object.assign(rc, { x, y, t: now, seen: true });
+});
+$("reactStage").addEventListener("pointerleave", () => { rc.seen = false; });
+function segment(id, key, prefKey) {
+  const seg = $(id);
+  const sync = () => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === react[key]));
+  seg.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; react[key] = b.dataset.v; pref[prefKey] = b.dataset.v; save(); sync(); renderReactKnobs(); };
+  sync();
+}
+segment("moodSeg", "mood", "reactMood");
+segment("sitSeg", "sit", "reactSit");
+$("reactTurn").onclick = () => { react.facing = -react.facing; };
+$("reactWiggle").onclick = () => { react.wiggleAt = performance.now(); };
+// which clip's knobs shape what you're looking at
+function reactClip() {
+  const { mood, sit } = react, scared = mood === "scared" || mood === "terrified";
+  if (sit === "held") return scared ? "dangle_afraid" : mood === "neutral" ? null : "dangle_playful";
+  if (sit === "asleep") return "sleep";
+  if (sit === "eating") return "nibble";
+  if (sit === "standing" && mood === "terrified") return "cower";
+  if (sit === "standing" && mood === "playful") return "idle_playful";
+  return null;
+}
+renderKnobs($("neckKnobs"), "neck");
+$("neckReset").onclick = () => { delete tweaks.neck; store.set("bunny-tweaks", tweaks); renderKnobs($("neckKnobs"), "neck"); };
+function renderReactKnobs() {
+  const n = reactClip();
+  $("reactKnobsCard").hidden = !n || !renderKnobs($("reactKnobs"), n);
+  $("reactKnobsClip").textContent = n ? `knobs of ${n}` : "";
+}
+function drawReact(now, dt) {
+  const stage = $("reactStage"), size = +$("reactSize").value, u = UNIT * size;
+  const W = stage.clientWidth, H = stage.clientHeight, cx = W / 2, floorY = H - FLOOR;
+  const { mood, sit } = react, t = now / 1000;
+  const terrified = mood === "terrified", playful = mood === "playful";
+  const held = sit === "held", lift = held ? 0.9 : 0;
+  // like the game (watchCursor in bunny2d.js): come up from behind and it turns around to face you
+  const scaredish = mood === "scared" || terrified, dxSite = (rc.x - cx) / size;
+  const canTurn = (sit === "standing" || sit === "purring") && rc.seen && Math.abs(dxSite) < (scaredish ? 380 : 260);
+  if (!canTurn || Math.sign(dxSite) === react.facing || Math.abs(dxSite) < 25) react.behindSince = 0;
+  else if (!react.behindSince) react.behindSince = now;
+  else if (now - react.behindSince >= (scaredish ? 250 : 600)) { react.behindSince = 0; react.facing = -react.facing; react.hopAt = t; }
+  const hopT = t - react.hopAt, hopDur = scaredish ? 0.26 : 0.2;     // the little hop it turns with
+  const hopY = hopT < hopDur ? 4 * (hopT / hopDur) * (1 - hopT / hopDur) * (scaredish ? 0.2 : 0.12) : 0;
+  // the cursor as seen from its head, in site px (the Animator's distances are tuned for the site's scale)
+  const head = [cx + react.facing * 0.3 * u, floorY - (0.7 + lift) * u];
+  if (now - rc.t > 100) rc.speed *= Math.exp(-dt * 8);
+  const cursor = rc.seen
+    ? { x: (rc.x - head[0]) / size, y: (rc.y - head[1]) / size, speed: rc.speed / size, still: now - rc.t, seen: true }
+    : { x: -1e4, y: -1e4, speed: 0, still: 1e9, seen: false };
+  const dist = rc.seen ? Math.hypot(cursor.x, cursor.y) : Infinity;
+  // what bunny2d.js's fear() would report: cowering when terrified, shivering harder the closer you get
+  const wary = terrified ? 440 : 320, near = Math.max(0, 1 - dist / wary);
+  const shaking = sit === "standing" && (mood === "scared" || terrified) && near > 0;
+  const aiming = sit === "aiming";
+  const st = {
+    y: -hopY * UNIT, vy: hopY > 0 ? (hopT < hopDur / 2 ? -100 : 100) : 0, held, asleep: sit === "asleep", eating: sit === "eating", crouching: aiming, purring: sit === "purring",
+    mood: terrified ? "scared" : playful ? "friendly" : mood, terrified, playful,
+    facing: react.facing, squash: aiming ? 0.8 : 1, spin: 0, lean: 0, swing: held ? 0.12 * Math.sin(t * 2.2) : 0,
+    sprintTarget: null, binky: null, running: false,
+    cower: sit === "standing" && terrified, shiverAmp: shaking ? 0.4 + (terrified ? 2.4 : 1.6) * near : 0, wiggleAt: react.wiggleAt,
+  };
+  const { pose, turn } = animator.update(st, {
+    t, dt, cursor, head: [0, 0],
+  });
+  const f = facingYaw(turn, $("mirror").checked);
+  pose.yaw += f.yaw;
+  pose.rootY = lift + hopY;
+  drawOnStage(reactView, stage, $("reactShadow"), pose, u, f.mirror);
+  $("reactParams").textContent = poseText(pose);
+}
+
+// ================================================================ PLAY
+// play.html?embed follows the lab's theme, mirror trick and tweaks through localStorage.
+
+// ================================================================ RIG: weights + pose sliders
+const R = { renderer: new THREE.WebGLRenderer({ canvas: $("rigCanvas"), antialias: true, alpha: true }), scene: new THREE.Scene() };
+R.renderer.setPixelRatio(devicePixelRatio);
+R.camera = new THREE.PerspectiveCamera(30, 1, 0.01, 50);
+R.controls = new OrbitControls(R.camera, $("rigCanvas"));
+R.controls.enableDamping = true;
+const sideView = () => { R.camera.position.set(0, 0.6, -3.6); R.controls.target.set(0, 0.5, 0); R.controls.update(); };
+sideView();
+$("rigSide").onclick = sideView;
+R.scene.add(new THREE.HemisphereLight(0xffffff, 0xb0aba3, 2.4));
+const key = new THREE.DirectionalLight(0xffffff, 0.45); key.position.set(0.6, 2, -2.5); R.scene.add(key);
+const geo = new THREE.BufferGeometry();
+geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(rig.n * 3), 3));
+geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(rig.n * 3), 3));
+geo.setIndex(new THREE.BufferAttribute(rig.faces, 1));
+R.mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+R.scene.add(R.mesh);
+const setPose = (params) => { rig.pose(params, geo.attributes.position.array); geo.attributes.position.needsUpdate = true; geo.computeVertexNormals(); };
+
+const W = rig.w, [far, near] = rig.ears;
+const tips = far.tip.map((v, k) => Math.max(v, near.tip[k]));
+const MAPS = {
+  "all regions": null,
+  "head": { w: W.head, c: "#4e8fe0" },
+  "ears (rigid with head)": { w: W.ear, c: "#8a5cd6", solo: true },
+  "far ear hinge": { w: far.bend, c: "#d2452f" },
+  "near ear hinge": { w: near.bend, c: "#e0873c" },
+  "ear tips (ear_lag)": { w: tips, c: "#e04f8f", solo: true },
+  "spine (bend)": { w: W.front_half, c: "#3aa58f" },
+  "hind legs": { w: W.hind, c: "#4fb04a" },
+  "front paws": { w: W.front, c: "#e0b83c" },
+  "tail": { w: W.tail, c: "#c45cc4" },
+  "flat bottom (plant)": { w: W.ground, c: "#7a7a7a", solo: true },
+};
+const base = new THREE.Color("#9a958e"), mid = new THREE.Color("#e0a33c"), hot = new THREE.Color("#d2452f"), c = new THREE.Color();
+function paint(mapName) {
+  const col = geo.attributes.color.array, m = MAPS[mapName];
+  for (let k = 0; k < rig.n; k++) {
+    if (!m) {
+      c.copy(base);
+      for (const r of Object.values(MAPS)) if (r && !r.solo && r.w[k] > 0) c.lerp(new THREE.Color(r.c), r.w[k]);
+    } else {
+      const w = m.w[k];
+      if (w < 0.5) c.copy(base).lerp(mid, w * 2); else c.copy(mid).lerp(hot, (w - 0.5) * 2);
+    }
+    col.set([c.r, c.g, c.b], 3 * k);
+  }
+  geo.attributes.color.needsUpdate = true;
+  $("mapList").querySelectorAll("button").forEach((b) => b.toggleAttribute("aria-current", b.dataset.k === mapName));
+  $("rigLegend").innerHTML = m
+    ? `weight: 0 <span class="ramp"></span> 1 · ${m.w.filter((v) => v > 0.01).length} vertices, ${m.w.filter((v) => v > 0.99).length} at full weight`
+    : `each region in its colour (some maps overlap others and only show on their own) · ${rig.n} vertices, ${rig.faces.length / 3} triangles`;
+  pref.map = mapName; save();
+}
+for (const [k, m] of Object.entries(MAPS)) {
+  const li = document.createElement("li"), b = document.createElement("button");
+  b.innerHTML = `${m ? `<i style="background:${m.c}"></i>` : ""}${k}`; b.dataset.k = k; b.onclick = () => paint(k);
+  li.append(b); $("mapList").append(li);
+}
+R.marks = new THREE.Group(); R.scene.add(R.marks);
+const dot = (p, color) => {
+  const d = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  d.position.set(...p); d.renderOrder = 2; R.marks.add(d);
+};
+for (const p of Object.values(rig.pivots)) dot(p, 0x111111);
+for (const e of rig.ears) {
+  dot(e.root, 0xd2452f);
+  const a = new THREE.Vector3(...e.root), b = a.clone().addScaledVector(new THREE.Vector3(...e.axis), 0.4);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: 0xd2452f, depthTest: false }));
+  line.renderOrder = 2; R.marks.add(line);
+}
+$("rigPivots").onchange = () => (R.marks.visible = $("rigPivots").checked);
+$("rigWire").onchange = () => (R.mesh.material.wireframe = $("rigWire").checked);
+
+const fmt = (k, v) => (+v).toFixed(RANGES[k][2] ? 2 : 0);
+let rigPose = { ...POSE };
+for (const [k, [lo, hi, step = 1]] of Object.entries(RANGES)) {
+  const label = document.createElement("label"), input = document.createElement("input"), out = document.createElement("output");
+  label.textContent = k; label.htmlFor = `p-${k}`;
+  Object.assign(input, { type: "range", id: `p-${k}`, min: lo, max: hi, step, value: POSE[k] });
+  input.oninput = () => { rigPose[k] = +input.value; out.textContent = fmt(k, input.value); setPose(rigPose); };
+  input.ondblclick = () => { input.value = POSE[k]; input.oninput(); };
+  $("sliders").append(label, input, out);
+}
+function setSliders(p) {
+  rigPose = { ...POSE, ...p };
+  for (const k of Object.keys(RANGES)) { const el = $(`p-${k}`); el.value = rigPose[k]; el.nextSibling.textContent = fmt(k, rigPose[k]); }
+  setPose(rigPose);
+}
+$("poseReset").onclick = () => setSliders({});
+
+// ================================================================ start
+// links can pick the view: ?view=rig&map=tail  or  ?view=clip&clip=hop&frame=6
+const qs = new URLSearchParams(location.search);
+paint(qs.get("map") in MAPS ? qs.get("map") : pref.map in MAPS ? pref.map : "all regions");
+const startClip = qs.get("clip") ?? pref.clip;
+select(names.includes(startClip) ? startClip : names[0]);
+if (qs.has("frame")) { t = +qs.get("frame"); playing = false; }
+show(qs.get("view") ?? (qs.has("clip") ? "clip" : pref.view));
+markTweaked();
+addEventListener("storage", (e) => {     // tweaks changed in another tab
+  if (e.key !== "bunny-tweaks") return;
+  for (const k of Object.keys(tweaks)) delete tweaks[k];
+  Object.assign(tweaks, store.get("bunny-tweaks", {}));
+  markTweaked(); renderTweaks(); if (view === "react") renderReactKnobs();
+});
+(function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (view === "clip") {
+    if (playing) {
+      t += dt * 30 * +$("speed").value;
+      if (t >= clip.frames) {
+        if ($("loop").checked) t %= clip.frames;
+        else { t = clip.frames - 1; playing = false; setTimeout(() => { if (!playing && !$("loop").checked) { t = 0; playing = true; } }, 700); }
+      }
+    }
+    drawClip();
+  } else if (view === "overview") drawGrid(dt);
+  else if (view === "react") drawReact(now, dt);
+  else if (view === "rig") {
+    const cv = $("rigCanvas"), w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * devicePixelRatio) || cv.height !== Math.round(h * devicePixelRatio)) {
+      R.renderer.setSize(w, h, false); R.camera.aspect = w / h; R.camera.updateProjectionMatrix();
+    }
+    R.controls.update(); R.renderer.render(R.scene, R.camera);
+  }
+  requestAnimationFrame(loop);
+})(performance.now());
+</script>
+</body>
+</html>

@@ -23,7 +23,25 @@ function hoverPlay(row, v, canHover) {
   row.addEventListener("mouseleave", rest);
 }
 
+// ---- Click events (GoatCounter) ----
+// Clicks on the CV, email and links to other sites are counted as events, e.g. "cv",
+// "email", "out: github.com/jorgeromeu", so the dashboard shows what visitors went on to open.
+function trackClicks() {
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.protocol === "file:") return;
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[href]");
+    if (!a) return;
+    let name;
+    if (a.protocol === "mailto:") name = "email";
+    else if (a.hostname === location.hostname) name = /\.pdf$/i.test(a.pathname) ? a.pathname.slice(1).replace(/\.pdf$/i, "") : null;
+    else if (/^https?:$/.test(a.protocol)) name = `out: ${a.hostname.replace(/^www\./, "")}${a.pathname.replace(/\/$/, "")}`;
+    if (!name) return;
+    try { window.goatcounter?.count?.({ path: name, title: a.textContent.trim() || name, event: true }); } catch {}
+  });
+}
+
 // ---- Run ----
+trackClicks();
 if ("projectList" in document.body.dataset) {
   const canHover = matchMedia("(hover: hover)").matches;
   for (const v of document.querySelectorAll(".project video")) hoverPlay(v.closest(".project"), v, canHover);

@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "dev": "node build.mjs --serve"
+    "dev": "node build.mjs --serve",
+    "bunny:rig": "python3 tools/bunny/build_rig.py"
   },
   "devDependencies": {
     "browser-sync": "^3.0.4",

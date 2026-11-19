@@ -4,9 +4,9 @@
 //        (it dangles and jiggles), then drop or throw it.
 // Brain: a hidden "trust" value, saved in localStorage so it remembers you.
 //        Rough handling makes it scared, carrots (press K) make it friendly.
-//          scared   -> hides in the window corner farthest from the mouse (wherever the mouse is),
-//                      shivers harder the closer the mouse gets, and if you corner it,
-//                      leaps past you and runs for the other corner
+//          scared   -> hides in a corner and keeps still. Only a mouse that comes close-ish
+//                      matters: it starts to shiver (harder the closer you get), and if you
+//                      get too close it bolts for the other corner (leaping past you if cornered)
 //          neutral  -> hops away when you get close
 //          friendly -> lets you near, comes to sit next to a still cursor,
 //                      purrs when you stroke it with the cursor
@@ -40,7 +40,7 @@
   const FRICTION = 10;                       // ground friction (1/s)
   const SLEEP_AFTER = 25000;                 // ms alone before it dozes off
   const MAX_JUMP = 420;                      // highest it can jump (px above the floor)
-  const WONT_TRY = 750;                      // cursor higher than this: it doesn't even try
+  const WONT_TRY = 550;                      // cursor higher than this: it doesn't even try
 
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const touch = matchMedia("(pointer: coarse)").matches;
@@ -84,7 +84,14 @@
   const clampX = (v) => clamp(v, lo(), hi());
   const floor = () => hare.getBoundingClientRect().bottom;   // the page floor, in viewport px
   // moving `dir` (+1 right, -1 left) would run it into the window edge
-  const cornered = (dir) => (dir > 0 && x > hi() - 20) || (dir < 0 && x < lo() + 20);
+  // (within a hop of it: hopping that way would just bump into the wall)
+  const cornered = (dir) => (dir > 0 && x > hi() - 120) || (dir < 0 && x < lo() + 120);
+  // horizontal speed for a jump of take-off speed `up`, cut down so it lands inside the window
+  // (it never jumps into a wall: near one, the jump just gets shorter)
+  function fitVx(v, up) {
+    const T = (2 * up) / G;
+    return v > 0 ? Math.min(v, Math.max(0, (hi() - x) / T)) : Math.max(v, Math.min(0, (lo() - x) / T));
+  }
   let x = saved?.x ?? width() * 0.75;        // left edge, px
   let y = 0;                                 // height offset, <= 0 means above the floor
   let vx = 0, vy = 0;                        // px/s (vy > 0 is downward)
@@ -95,10 +102,15 @@
   let playCooldown = 0, crouching = false;
   let spin = 0, spinV = 0, tumbling = false;   // rotation (rad) while flying after a throw
   let sprintTarget = null;                    // x it is sprinting to (null = not sprinting)
+  let hideSide = 0;                          // scared: -1 = hides in the left corner, +1 = right corner
+  let tuck = 0;                              // hiding: how hard it's shrinking into the corner (0..1)
   let binkyT = 0, binkyDur = 0, binkyKind = "back";   // binky: an excited leap (flip, twist, double hop)
   let zoomies = 0, zoomed = false;            // zoomies: laps left
   let fetches = 0, fetchTo = 0, nudgeAt = 0;
-  const SPRINT_MAX = 950, SPRINT_ACCEL = 2800, SPRINT_BRAKE = 1800;  // px/s, px/s^2, px/s^2
+  const SPRINT_MAX = 950, SPRINT_ACCEL = 2800;  // px/s, px/s^2
+  // A panicked bolt instead builds speed push-off by push-off: each stride adds a kick, so the
+  // bounds get visibly longer over the first second (top speed, kick per stride in px/s).
+  const panicRun = () => (terrified() ? [1400, 220] : mood() === "scared" ? [1150, 180] : null);
   let asleep = false, lastBother = performance.now();
   const save = () => { try { sessionStorage.setItem("bunny", JSON.stringify({ x, facing })); } catch {} };
   const onGround = () => y >= 0 && vy === 0;
@@ -106,7 +118,7 @@
 
   let lean = 0;                               // sprinting: leans forward (head down) the faster it goes
   function render() {
-    hare.style.transform = `translateX(${x}px)`;
+    hare.style.transform = `translateX(${x + tuck * 10 * hideSide}px)`;   // tucked: back pressed into the corner
     const stretch = !held && y < 0 ? 1 + Math.min(0.08, Math.abs(vy) / 9000) : 1;
     body.classList.toggle("held", held);
     body.style.transform = held
@@ -164,14 +176,19 @@
             vy = vy > 160 ? -vy * 0.5 : 0;
             spinV *= vy < -450 ? 0.6 * (Math.random() < 0.5 ? -1 : 1) : 0;   // small bounces: no more spinning
           } else vy = vy > 250 ? -vy * BOUNCE : 0;            // hop: small bounce if it landed hard
-          if (sprintTarget !== null && !tumbling) stride();  // sprinting: push off again, keep momentum
+          if (sprintTarget !== null && !tumbling) { if (!jink() && !hurdle()) stride(); }   // sprinting: push off again (or dodge the cursor)
           else vx *= 0.75;
         }
       } else {
         vx *= Math.exp(-FRICTION * dt);                       // slide to a stop
       }
       if (sprintTarget !== null && !tumbling) sprintStep(dt);
-      lean += ((sprintTarget !== null ? -Math.min(0.2, Math.abs(vx) / 4800) : 0) - lean) * Math.min(1, dt * 10);
+      // body pitch: leans into a sprint, and in the air it follows its arc (nose up on take-off,
+      // nose down coming in to land); only for hops that actually travel sideways
+      const airborne = y < 0 || vy !== 0;
+      const pitch = airborne ? clamp(-vy / 1600, -0.3, 0.3) * Math.min(1, Math.abs(vx) / 300) : 0;
+      const runLean = sprintTarget !== null ? -Math.min(0.12, Math.abs(vx) / 8000) : 0;
+      lean += (runLean + pitch - lean) * Math.min(1, dt * (airborne ? 22 : 10));
       x += vx * dt;
       if (x < lo() || x > hi()) {                             // bounce off the window edge
         x = x < lo() ? lo() : hi();
@@ -194,30 +211,100 @@
 
   function hop(vxNew, up) {
     if (still || held || !onGround()) return;
+    if (Math.abs(vxNew) > 1) facing = Math.sign(vxNew);         // still faces where it meant to go
+    vxNew = fitVx(vxNew, up);
+    if (tuck) setTuck(0);                                     // uncoils as it jumps
     vx = vxNew; vy = -up; y = -0.01; squash = 0.85;
     if (Math.abs(vxNew) > 1) facing = Math.sign(vxNew);
     wake();
   }
-  // Sprinting: speed changes smoothly (accelerate up to top speed, then brake in time to stop
-  // at the target), while the body does quick low strides that get flatter the faster it goes.
+  // Sprinting is a run of bounds. Like a real rabbit, speed only changes when its feet are on the
+  // ground: each landing loses a little, each push-off adds some back. In the air it's just ballistic.
+  // (A calm sprint also gets a gentle in-air boost so it reaches top speed quickly.)
+  let sprintStopping = false;                 // shortening its bounds to pull up at the target
   function sprintStep(dt) {
-    const dist = sprintTarget - x, dir = Math.sign(dist) || facing;
-    const stopDist = (vx * vx) / (2 * SPRINT_BRAKE);
-    const braking = Math.sign(vx) === dir && Math.abs(dist) <= stopDist + 4;
-    const want = braking ? 0 : dir * SPRINT_MAX;
-    const rate = braking ? SPRINT_BRAKE : SPRINT_ACCEL;
-    vx += clamp(want - vx, -rate * dt, rate * dt);
+    if (panicRun() || sprintStopping) return;
+    const dir = Math.sign(sprintTarget - x) || facing;
+    vx += clamp(dir * SPRINT_MAX - vx, -SPRINT_ACCEL * dt, SPRINT_ACCEL * dt);
     if (Math.abs(vx) > 30) facing = Math.sign(vx);
-    if (Math.abs(dist) < 10 && Math.abs(vx) < 200) { sprintTarget = null; vx = 0; }   // arrived: stop right there
   }
+  // Bound height shrinks with speed (slow: tall bouncy hops, flat out: low skimming bounds),
+  // so the arc stays in proportion to how far each bound carries it.
+  const boundUp = (speed) => Math.sqrt(2 * G * clamp(14 - speed * 0.007, 4, 14)) * (0.9 + Math.random() * 0.2);
   function stride() {
-    const speed = Math.abs(vx);
-    vy = -Math.max(175, 250 - speed * 0.08);          // a bit flatter and quicker at speed
-    y = -0.01;
-    squash = 1 - Math.min(0.12, 0.06 + speed / 12000);
+    const dir = Math.sign(sprintTarget - x) || facing, d = Math.abs(sprintTarget - x);
+    let speed = Math.sign(vx) === dir ? Math.abs(vx) : 0;
+    const panic = panicRun();
+    // Pulling up: calm, each bound covers ~40% of what's left, so the bounds visibly get shorter
+    // and slower over the last few; panicking, it keeps going flat out (see below). Either way it
+    // ends by planting its feet and skidding the last bit.
+    if (d < (panic ? 70 : 50)) return speed < 250 ? lastHop(dir, d) : plant(dir, d, speed);
+    if (panic) {                                // landing costs a bit, the push-off kicks it back up to top speed
+      const [max, kick] = panic;
+      speed = Math.min(max * (0.93 + Math.random() * 0.07), speed * 0.94 + kick * (0.8 + Math.random() * 0.4));
+    } else speed *= 0.96;
+    let up = boundUp(speed);
+    // a calm run eases in over a few bounds; a panicked one goes flat out until the very last
+    // bound (just short enough not to hit the wall), then slams on the brakes
+    const [frac, stopAt] = panic ? [0.85, 1] : [0.4, 0.4];
+    sprintStopping = speed * (2 * up / G) > d * stopAt;
+    if (sprintStopping) {                       // slower bounds are taller (longer in the air), so refine once
+      const s0 = speed;
+      speed = Math.min(s0, (d * frac) / (2 * up / G));
+      up = boundUp(speed);
+      speed = Math.min(s0, (d * frac) / (2 * up / G));
+    }
+    vx = dir * speed; vy = -up; y = -0.01; facing = dir;
+    squash = 1 - Math.min(0.14, 0.06 + speed / 12000);   // gathers itself on each push-off
+  }
+  // Last landing of a run: brakes hard with its feet planted, sits back a little and skids the rest.
+  function plant(dir, d, speed) {
+    sprintTarget = null; sprintStopping = false;
+    vx = dir * Math.min(speed, d * FRICTION);    // friction slides it ~vx/FRICTION px: ends near the target
+    vy = 0; y = 0;
+    squash = 0.8; lean = 0.18;                    // rear drops, nose comes up
+    facing = dir;
+  }
+  // Starting a run that's barely a run (it's already almost there): one small hop to the spot.
+  function lastHop(dir, d) {
+    sprintTarget = null; sprintStopping = false;
+    const up = 150;
+    vx = fitVx(dir * d * 0.8 / ((2 * up) / G), up); vy = -up; y = -0.01; facing = dir; squash = 0.88;
+  }
+  // Panicking toward its corner but you're waiting there: it gives up on that corner, jinks
+  // (a sharp turn on the spot, like a hare dodging) and bolts for the other one instead.
+  function jink() {
+    if (!panicRun() || !cursor.t || floor() - cursor.y > 120) return false;
+    const dir = Math.sign(sprintTarget - x) || facing;
+    if (Math.abs(sprintTarget - (dir > 0 ? hi() : lo())) > 4) return false;   // only when running to a wall
+    const end = dir > 0 ? hi() + W : lo();                         // the wall it's running at
+    const ahead = dir > 0 ? cursor.x - (x + W) : x - cursor.x;
+    if (ahead < -6 || ahead > 380 || Math.abs(end - cursor.x) > 130) return false;   // the corner isn't blocked
+    hideSide = -dir;
+    sprintTarget = -dir > 0 ? hi() : lo(); sprintStopping = false;
+    vx = 0; facing = -dir;                                          // plants and pushes off the other way
+    stride();
+    squash = 0.78;
+    return true;
+  }
+  // Escaping in a panic and you put the cursor in its way to catch it: it hurdles right over it
+  // without breaking stride. The jump is sized so it's still above the cursor when it gets there.
+  function hurdle() {
+    if (!panicRun() || sprintStopping || !cursor.t) return false;
+    const dir = Math.sign(sprintTarget - x) || facing;
+    const above = floor() - cursor.y;                               // cursor height over the floor
+    const ahead = dir > 0 ? cursor.x - (x + W) : x - cursor.x;      // gap from its nose to the cursor
+    if (above > 90 || ahead < -6 || ahead > 300) return false;     // not in the way (high, behind or far)
+    const v = Math.max(Math.abs(vx), 750);
+    const t = Math.max(0.08, (Math.abs(cursor.x - midX())) / v);   // time until it's over the cursor
+    const need = Math.max(0, above) + 22;                           // feet clear the cursor with some room
+    const up = Math.min(800, Math.max(G * t, need / t + (G * t) / 2));
+    vx = fitVx(dir * v, up); vy = -up; y = -0.01; squash = 0.8; facing = dir;
+    track("bunny-hurdle", "Bunny: jumped over the cursor");
+    return true;
   }
   function sprintTo(tx) {
-    sprintTarget = clampX(tx);
+    sprintTarget = clampX(tx); sprintStopping = false;
     if (onGround()) { stride(); wake(); }
   }
 
@@ -228,22 +315,40 @@
   // a jump that lands `dist` px away (ballistic: flight time = 2 * up / G)
   const leapBy = (dist, up) => hop(dist / ((2 * up) / G), up);
 
+  // ------------------------------------------------------------------ moves in several steps
+  // A move that plays out over time (crouch, then leap, then wiggle...) schedules its later steps
+  // with after(). interrupt() cancels all of them at once (when you grab it, let go of it, or it
+  // gets a fright), so a stale step never fires into whatever the bunny is doing by then.
+  // Use after() for every step of a move; plain setTimeout only for cosmetics (a CSS class, a bubble).
+  const pending = new Set();
+  function after(ms, fn) {
+    const id = setTimeout(() => { pending.delete(id); fn(); }, ms);
+    pending.add(id);
+  }
+  function interrupt() {
+    for (const id of pending) clearTimeout(id);
+    pending.clear();
+    crouching = false;                         // a cancelled crouch (or jump wind-up) stands back up
+  }
+
   // ------------------------------------------------------------------ play moves
+  let wiggleAt = -1e4;                         // when it last wiggled (the 3D view animates it from this)
   function wiggle() {
+    wiggleAt = performance.now();
     body.classList.remove("wiggle"); void body.offsetWidth; body.classList.add("wiggle");
     setTimeout(() => body.classList.remove("wiggle"), 600);
   }
   function crouch(depth, ms, then) {         // squat down to `depth` for `ms`, then get up (and do `then`)
     crouching = true; squash = depth; render();
-    setTimeout(() => { crouching = false; squash = 1; render(); then?.(); }, ms);
+    after(ms, () => { crouching = false; squash = 1; render(); then?.(); });
   }
   function happy() {                         // little bounce, then hop back toward you
     hop(0, 220);
-    setTimeout(() => {
+    after(380, () => {
       wiggle();
       const d = cursor.x - midX();
       if (cursor.t && Math.abs(d) > 50) hopNextTo(d, 30);
-    }, 380);
+    });
   }
   // A binky is an excited happy-rabbit leap. Each one is a random variant:
   // a backflip, a frontflip, a mid-air twist, or a double hop.
@@ -255,7 +360,7 @@
     const f = facing;
     if (binkyKind === "double") {              // two quick excited hops in place
       hop(0, 330);
-      setTimeout(() => { hop(0, 400); setTimeout(wiggle, 300); }, (2 * 330 / G) * 1000 + 60);
+      after((2 * 330 / G) * 1000 + 60, () => { hop(0, 400); after(300, wiggle); });
       return;
     }
     const up = binkyKind === "twist" ? 450 : 580;
@@ -282,26 +387,26 @@
       render();
       if (k < 1) requestAnimationFrame(windUp);
     })(c0);
-    setTimeout(() => {
+    after(charge, () => {
       crouching = false; squash = 1;
       hop(dx / tPeak, up);
-      setTimeout(() => {                         // at the top: did it get it?
+      after(tPeak * 1000, () => {                // at the top: did it get it?
         const [bx, by] = center();
-        if (Math.hypot(cursor.x - bx, cursor.y - by) < 34) { trust(0.01); setTimeout(wiggle, tPeak * 1000 + 80); }
-        else if (short) setTimeout(sulk, tPeak * 1000 + 120);   // didn't make it
-      }, tPeak * 1000);
-    }, charge);
+        if (Math.hypot(cursor.x - bx, cursor.y - by) < 34) { trust(0.01); after(tPeak * 1000 + 80, wiggle); }
+        else if (short) after(tPeak * 1000 + 120, sulk);   // didn't make it
+      });
+    });
   }
   function sulk(tries = 0) {                 // fell short: a little disappointed slump
     if (held) return;
-    if (!onGround() || running) { if (tries < 20) setTimeout(() => sulk(tries + 1), 80); return; }   // wait until it's down
+    if (!onGround() || running) { if (tries < 20) after(80, () => sulk(tries + 1)); return; }   // wait until it's down
     crouch(0.86, 900);
   }
   function nudge(dist) {                     // bump into a cursor that's been sitting still
     const dir = Math.sign(dist) || -facing;
     facing = dir;
     hop(dir * 110, 95);
-    setTimeout(wiggle, 260);
+    after(260, wiggle);
   }
   function plop() {                          // after zoomies: flop down, out of breath
     tire(0.3);
@@ -310,7 +415,7 @@
   function pounce(dist) {                    // crouch... then jump onto the cursor
     facing = Math.sign(dist) || facing;
     const up = 440;
-    crouch(0.72, 300, () => { leapBy(dist, up); setTimeout(wiggle, (2 * up / G) * 1000 + 120); });
+    crouch(0.72, 300, () => { leapBy(dist, up); after((2 * up / G) * 1000 + 120, wiggle); });
   }
 
   // ------------------------------------------------------------------ sleeping
@@ -326,27 +431,48 @@
   // ------------------------------------------------------------------ fleeing
   const cursor = { x: -1e4, y: -1e4, t: 0, speed: 0 };
   const center = () => { const r = body.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  let pressure = 0, lastPush = 0;            // how much you've been crowding it lately (decays over ~4 s)
   function fleeFrom(cx, force = false) {
     const now = performance.now();
     if (held || (!force && now < cooldownUntil) || !onGround()) return;
+    interrupt();                                                      // a fright cancels whatever it was up to
     const [bx] = center();
     let dir = cx < bx ? 1 : -1;
     const stuck = cornered(dir);
     if (stuck && mood() === "scared") {
       // cornered and terrified: big leap over/past the cursor, then run for the other corner
       hideSide = -dir;
-      leapBy(-dir * (220 + Math.random() * 80), 520);
+      const spring = 1 + tuck;                                         // the more wound up, the bigger the leap
+      leapBy(-dir * (220 + Math.random() * 80) * (0.8 + 0.35 * spring), 360 + 70 * tuck);   // long and low, not up in the air
       sprintTarget = -dir > 0 ? hi() : lo();                           // ...and keep running
       cooldownUntil = now + 500;
       trust(-0.006);
       return;
     }
     if (stuck) dir = -dir;                                            // dodge past
-    const panic = mood() === "scared" ? 1.35 : 1;
-    hop(dir * (170 + Math.random() * 90) * panic, (300 + Math.random() * 120) * Math.sqrt(panic));
-    cooldownUntil = now + (mood() === "scared" ? 60 : 120);
     play.flees++; maybeHint();
-    trust(-0.006);                           // being chased is a bit stressful
+    if (mood() === "scared") {
+      hideSide = dir;                                                  // ...and hide in the corner away from you
+      hop(dir * (220 + Math.random() * 110) * 1.35, (220 + Math.random() * 80) * Math.sqrt(1.35));
+      cooldownUntil = now + 60;
+      trust(-0.006);                                                   // being chased is a bit stressful
+      return;
+    }
+    // Not scared: you just startled it. One hop out of reach, then it settles and keeps an eye on
+    // you (watchCursor turns it round). Keep crowding it and it puts a bit more room between you
+    // (two hops), but it never makes a run for it.
+    pressure = pressure * Math.exp(-(now - lastPush) / 4000) + 1; lastPush = now;
+    const twice = !force && pressure > 2.5;
+    const away = () => hop(dir * (240 + Math.random() * 90), 220 + Math.random() * 50);
+    away();
+    if (twice) (function again(tries = 0) {                            // second hop as soon as it lands
+      if (held || tries > 8) return;
+      if (!onGround()) return after(70, () => again(tries + 1));
+      const [bx2, by2] = center();
+      if (Math.hypot(cursor.x - bx2, cursor.y - by2) < 200) away();    // ...if you're still that close
+    })();
+    cooldownUntil = now + (twice ? 1600 : 900);
+    if (pressure > 2) trust(-0.006);                                   // only being hounded is stressful
   }
   addEventListener("pointermove", (e) => {
     const now = performance.now();
@@ -367,7 +493,10 @@
     lastD = d; lastDT = now;
     if (m === "scared") {
       // only bolts when it thinks you're about to catch it: very close, or coming at it fast
-      const threat = d < (terrified() ? 120 : 90) || (d < 240 && approachV > 0.7);
+      // tucked in its corner it holds its nerve much longer (freeze first, run at the last moment)
+      const threat = tuck > 0
+        ? d < boltDist() || (d < brinkDist() && approachV > 1.4)
+        : d < (terrified() ? 150 : 90) || (d < (terrified() ? 320 : 220) && approachV > 0.7);
       if (threat && !eating) fleeFrom(e.clientX);
     } else {
       // friendly bunnies only bolt if you rush at them
@@ -378,27 +507,44 @@
   }, { capture: true });
 
   // ------------------------------------------------------------------ fear
-  // A scared bunny cares about where the mouse is anywhere on the page, not just up close:
-  // it hides on the side of the window away from the mouse and shivers harder as it gets closer.
-  let hideSide = 0;                          // -1 = left corner, +1 = right corner
+  // A scared bunny hides in a corner and keeps still. The mouse only matters once it comes
+  // close-ish (within WARY px): then it shivers, harder the closer you get, and if you get too
+  // close it bolts (see the pointermove handler). Far away it ignores the mouse, so its mood
+  // never takes over the page.
   let lastD = Infinity, lastDT = 0, approachV = 0;
+  const wary = () => (terrified() ? 440 : 320);
+  const nearness = (d) => clamp(1 - d / wary(), 0, 1);   // 0 = out of range .. 1 = right on it
+  // Hiding in its corner it's a spring being loaded. As soon as you come within `wary` it starts
+  // shrinking into the corner, crouching flatter and pressing its back into the wall (fast at first,
+  // so you see it react right away). Inside the brink it's nearly fully pressed and the longer you
+  // hold there the more it winds up (charge), trembling harder. Then, within `boltDist` or if you
+  // lunge at it, it lets go: the more wound up, the more explosive the leap past you.
+  const boltDist = () => (terrified() ? 80 : 60);
+  const brinkDist = () => boltDist() + 90;
+  let charge = 0, chargeT = 0;
+  function setTuck(t) {
+    if (Math.abs(t - tuck) < 0.005 && (t === 0) === (tuck === 0)) return;
+    tuck = t; body.style.setProperty("--tuck", t.toFixed(3)); render();
+  }
+  let cowering = false, shiverAmp = 0;         // what fear() shows: on the sprite via CSS, and in bunny.state
   function fear(d = Infinity) {
     const scared = mood() === "scared" && !held && cursor.t;
-    if (!scared) { body.classList.remove("shiver", "cower"); return; }
-    // how scared overall (trust -0.35 .. -1) and how close the mouse is (anywhere on screen)
-    const depth = Math.min(1, (-mind.trust - 0.35) / 0.65 + 0.3);
-    const near = Math.max(0, 1 - d / 900);
-    const k = terrified() ? 0.55 + 0.45 * near : depth * (0.25 + 0.75 * near);   // closer = worse
-    body.classList.add("shiver");
-    body.classList.toggle("cower", terrified());
-    body.style.setProperty("--shiver-amp", `${(0.4 + (terrified() ? 2.4 : 1.6) * k).toFixed(2)}px`);
-    body.style.setProperty("--shiver-speed", `${(0.16 - 0.11 * k).toFixed(3)}s`);
-    // pick the side away from the mouse. A merely scared bunny switches sides when the mouse
-    // comes well over to its side; a terrified one stays put and only flees when threatened.
-    const w = width(), m = cursor.x / w;
-    if (hideSide === 0) hideSide = m > 0.5 ? -1 : 1;
-    else if (!terrified() && hideSide < 0 && m < 0.25) hideSide = 1;
-    else if (!terrified() && hideSide > 0 && m > 0.75) hideSide = -1;
+    if (!scared) { body.classList.remove("shiver", "cower"); cowering = false; shiverAmp = 0; setTuck(0); return; }
+    if (hideSide === 0) hideSide = midX() < width() / 2 ? -1 : 1;   // the nearest corner
+    cowering = terrified();
+    body.classList.toggle("cower", cowering);
+    const inCorner = onGround() && sprintTarget === null && Math.abs((hideSide < 0 ? lo() : hi()) - x) < 6;
+    const now = performance.now(), dt = Math.min(0.5, (now - chargeT) / 1000); chargeT = now;
+    const brink = inCorner && d < brinkDist();
+    charge = clamp(charge + (brink ? dt / 1.8 : -dt * 1.5), 0, 1);                 // ~2 s to wind fully up
+    const t = inCorner ? clamp((wary() - d) / (wary() - brinkDist()), 0, 1) : 0;
+    setTuck(inCorner ? 0.7 * (1 - (1 - t) * (1 - t)) + 0.3 * charge : 0);        // ease-out: reacts early
+    const k = Math.max(nearness(d), tuck);
+    body.classList.toggle("shiver", k > 0);
+    shiverAmp = k ? 0.4 + (terrified() ? 2.4 : 1.6) * k + 1.4 * charge : 0;
+    if (!k) return;
+    body.style.setProperty("--shiver-amp", `${shiverAmp.toFixed(2)}px`);
+    body.style.setProperty("--shiver-speed", `${(0.16 - 0.11 * k - 0.02 * charge).toFixed(3)}s`);
   }
 
   // ------------------------------------------------------------------ petting
@@ -437,18 +583,19 @@
   body.addEventListener("pointerdown", (e) => {
     if (still) return;
     e.preventDefault();
+    interrupt();                                                     // whatever it was doing, it's over
     if (terrified() && !onGround() && Math.random() < 0.9) return;   // can't even get a hold of it mid-air
     if (terrified() && onGround() && Math.random() < 0.9) {         // squirms out of your grasp
       const [bx] = center();
       const dir = e.clientX < bx ? 1 : -1;
-      leapBy((cornered(dir) ? -dir : dir) * (240 + Math.random() * 80), 480);
+      leapBy((cornered(dir) ? -dir : dir) * (240 + Math.random() * 80), 380);
       trust(-0.01);
       return;
     }
     body.setPointerCapture(e.pointerId);
     held = true; scurry = 0; eating = false; sprintTarget = null; zoomies = 0; bother();
-    if (carrot?.carried) { carrot.carried = false; fall(carrot, 0, -100); }
-    body.classList.remove("shiver");
+    if (carrot?.carried) { carrot.carried = carrot.stash = false; fall(carrot, 0, -100); }
+    body.classList.remove("shiver"); shiverAmp = 0;
     const r = body.getBoundingClientRect();
     hand.ox = e.clientX - x;                 // keep the spot you grabbed it by
     hand.oy = e.clientY - r.top;
@@ -456,11 +603,10 @@
     vx = vy = 0; swing = 0; swingV = 0;
     follow(e);
     wake();
-    if (terrified()) setTimeout(() => {                              // wriggles free
-      if (!held) return;
+    if (terrified()) after(350 + Math.random() * 250, () => {        // wriggles free
       hand.vx = (Math.random() < 0.5 ? -1 : 1) * 500; hand.vy = -500; hand.t = performance.now();
       release();
-    }, 350 + Math.random() * 250);
+    });
     play.grabs++; maybeHint();
     track("bunny-grab", "Bunny: picked up");
     grabTimes = grabTimes.filter((t) => performance.now() - t < 8000).concat(performance.now());
@@ -487,6 +633,7 @@
   function release() {
     if (!held) return;
     held = false;
+    interrupt();
     letGo(hand);                             // keep the hand's velocity (capped) -> drop or throw
     vx = clamp(hand.vx, -1600, 1600);
     vy = clamp(hand.vy, -1400, 1400);
@@ -571,7 +718,7 @@
       e.preventDefault();
       c.el.setPointerCapture(e.pointerId);
       if (eating) { eating = false; trust(-0.02); }
-      c.held = true; c.landed = false; c.carried = false;
+      c.held = true; c.landed = false; c.carried = c.stash = false;
       c.el.classList.add("held");
       const r = c.el.getBoundingClientRect();
       Object.assign(h, { x: e.clientX, y: e.clientY, t: performance.now(), vx: 0, vy: 0, ox: e.clientX - r.left, oy: e.clientY - r.top });
@@ -612,23 +759,48 @@
     c.bites++;
     hop(0, 90);                                        // nibble
     c.el.style.setProperty("--bitten", 1 - c.bites * 0.3);
-    if (c.bites < 3) return setTimeout(eatStep, 650);
+    if (c.bites < 3) return after(650, eatStep);
     c.el.remove(); carrot = null; eating = false; fetches = 0;
     trust(0.15);
-    setTimeout(binky, 400);                            // happy binky
+    after(400, binky);                                 // happy binky
   }
 
   // ------------------------------------------------------------------ brain
   // Runs a few times a second and decides what to do next.
+  // Keeps an eye on the cursor: when it comes up from behind (further round than the neck turns)
+  // and stays there a moment, turn around with a little hop to face it. Scared bunnies react faster
+  // and from further away. Returns whether it's watching the cursor at all.
+  let behindSince = 0;
+  function watchCursor(now, bx) {
+    const scared = mood() === "scared", dx = cursor.x - bx;
+    const watching = cursor.t && now - cursor.t < 5000 && Math.abs(dx) < (scared ? 380 : 260) && floor() - cursor.y < 320;
+    if (!watching || Math.sign(dx) === facing || Math.abs(dx) < 25) { behindSince = 0; return !!watching; }
+    behindSince ||= now;
+    if (now - behindSince >= (scared ? 250 : 600)) { behindSince = 0; facing = -facing; hop(0, scared ? 150 : 110); render(); }
+    return true;
+  }
+
   function think() {
     if (still || held || !onGround() || eating || crouching || tumbling) return;
     if (running && mood() !== "scared") return;                      // scared bunnies don't wait to stop sliding
     const now = performance.now(), m = mood();
     const [bx] = center();
     const above = floor() - cursor.y;                                  // how high the cursor is over the floor
-    const cursorNear = Math.abs(cursor.x - bx) < 450 && above < 260;
+    const cursorNear = Math.abs(cursor.x - bx) < 300 && above < 220;
 
     // 1) food (or fetch, if it's playful and you threw the carrot)
+    if (carrot?.stash) {                                               // scared: take it home to its corner
+      if (hideSide === 0) hideSide = midX() < width() / 2 ? -1 : 1;
+      const target = hideSide < 0 ? lo() : hi();
+      if (Math.abs(target - x) > 6) { if (sprintTarget === null) sprintTo(target); else sprintTarget = target; return; }
+      if (facing === hideSide) { hop(0, 150); facing = -hideSide; render(); return; }   // turn round, back to the wall
+      const c = carrot;                                                // put it down in front and eat it here
+      c.carried = false; c.stash = false; c.landed = true; c.thrown = false; c.y = 0; c.vy = 0;
+      c.x = clampCarrot(facing < 0 ? x - 12 : x + W - 6);
+      c.el.style.transform = `translate(${c.x}px, 0)`;
+      eating = true; eatStep(); track("bunny-eat", "Bunny: ate a carrot");
+      return;
+    }
     if (carrot?.carried) {                                             // bring it back to you
       const side = fetchTo > midX() ? -1 : 1;
       const target = clampX(fetchTo - W / 2 + side * 28);
@@ -637,7 +809,7 @@
       carrot.carried = false; carrot.thrown = false; carrot.offeredAt = now;   // drop it at your feet
       fall(carrot, -side * 60, -160);
       fetches++; trust(0.02); tire(0.06);
-      setTimeout(binky, 450);
+      after(450, binky);
       return;
     }
     if (carrot?.landed) {
@@ -648,10 +820,11 @@
       const dist = carrot.x + 9 - midX();
       if (Math.abs(dist) < 18) {
         facing = Math.sign(dist) || facing;
+        if (m === "scared") { carrot.carried = carrot.stash = true; carrot.landed = false; render(); return; }   // grab it and run
         if (fetchIt) { carrot.carried = true; carrot.landed = false; render(); return; }   // pick it up
         render();
         eating = true; eatStep(); track("bunny-eat", "Bunny: ate a carrot");
-      } else if (fetchIt) { if (sprintTarget === null) sprintTo(carrot.x + 9 - W / 2); }
+      } else if (fetchIt || m === "scared") { if (sprintTarget === null) sprintTo(carrot.x + 9 - W / 2); }   // dash for it
       else hopToward(clamp(dist, -90, 90));
       return;
     }
@@ -660,26 +833,31 @@
     if (!asleep && m !== "scared" && now - lastBother > (tired() ? 6000 : SLEEP_AFTER)) return setAsleep(true);
     if (asleep) return;
 
-    // 3) scared: run to the hiding corner and huddle there facing the wall
+    // 3) scared: run to the hiding corner and huddle there with its back to the wall, watching you
     if (m === "scared" && cursor.t) {
       fear(Math.hypot(cursor.x - bx, cursor.y - center()[1]));
       const target = hideSide < 0 ? lo() : hi();
       const dist = target - x;
-      if (Math.abs(dist) > 30) {                                       // close enough to the corner is fine
+      if (Math.abs(dist) > 30) {                                       // far off: run there
         if (sprintTarget === null) sprintTo(target); else sprintTarget = target;
         return;
       }
-      facing = hideSide;                                               // face the wall
-      render();
-      // panicked jumping: more often, higher and more chaotic the closer the mouse is
-      const near = Math.max(0, 1 - Math.hypot(cursor.x - bx, cursor.y - center()[1]) / 600);
-      const chance = terrified() ? 0.05 + 0.85 * near : 0.15 * near;
-      if (Math.random() < chance) {
-        hop((Math.random() - 0.5) * 90 * near, 120 + Math.random() * (80 + 400 * near));
-        if (near > 0.5 && Math.random() < 0.5) facing = -facing;      // twisting around in panic
+      if (Math.abs(dist) > 3) {                                        // tuck right into the corner:
+        const out = facing !== hideSide;
+        leapBy(dist, out ? 90 : 120);                                  // a last hop in, or (already facing out)
+        if (out) { facing = -hideSide; render(); }                     // a little scoot backwards
+        return;
       }
+      if (facing === hideSide) {                                       // just got here: turn round to face out
+        hop(0, 150); facing = -hideSide; render();
+        return;
+      }
+      // then it freezes: the closer you come the more it tucks in (see fear()), until you're
+      // close enough that it bolts (the pointermove handler -> fleeFrom: a leap past you)
       return;
     }
+
+    if (zoomies === 0) watchCursor(now, bx);                          // turn to face you if you come up from behind
 
     // 4) zoomies: laps back and forth at full sprint, then flop down
     if (zoomies > 0) {
@@ -702,13 +880,13 @@
         nudgeAt = now + 1800;                                          // nudge it: "play with me"
         return nudge(dist);
       }
-      if (low && restingFor < 300 && cursor.speed < 1.5 && Math.abs(dist) > 60 && Math.abs(dist) < 500) {
+      if (low && restingFor < 300 && cursor.speed < 1.5 && Math.abs(dist) > 60 && Math.abs(dist) < 350) {
         tire(0.01);                                                    // follow it along the floor
         return hopNextTo(dist, 30);
       }
       // cursor up in the air (not too high): leap up and try to catch it
       const h = above - 17;
-      if (!low && restingFor > 600 && restingFor < 5000 && Math.abs(dist) < 360) {
+      if (!low && restingFor > 600 && restingFor < 5000 && Math.abs(dist) < 300) {
         if (h > WONT_TRY) {                                          // way out of reach: just look up at it
           facing = Math.sign(dist) || facing; render();
         } else {
@@ -751,6 +929,23 @@
   // slowly forgives you when left alone
   setInterval(() => { if (performance.now() - lastBother > 20000 && mind.trust < 0.2) trust(0.02); }, 30000);
 
+  // ------------------------------------------------------------------ state, for other views
+  // A read-only snapshot of everything the bunny is and does, for anything that draws it some other
+  // way (the 3D view poses its mesh from this every frame) and for the console: bunny.state.
+  // Positions are viewport px: `left` is where the body is drawn, `floor` the bottom of the page.
+  window.bunny = {
+    get state() {
+      return {
+        x, y, vx, vy, left: x + tuck * 10 * hideSide, floor: floor(), facing, squash, spin, lean, swing,
+        mood: mood(), trust: mind.trust, energy, terrified: terrified(), playful: playful(), tired: tired(),
+        held, running, asleep, eating, crouching, tumbling, sprintTarget, hideSide, onGround: onGround(),
+        binky: binkyT ? binkyKind : null, purring: pet.purring, wiggleAt,
+        cower: cowering, shiverAmp, tuck, charge,
+        carrot: carrot && { x: carrot.x, landed: carrot.landed, thrown: carrot.thrown, carried: carrot.carried },
+      };
+    },
+  };
+
   // ------------------------------------------------------------------ debug panel
   // Local dev only: open any page with ?debug (stays on while you browse in that tab; ?debug=0 turns it off).
   const q = new URLSearchParams(location.search).get("debug");
@@ -771,8 +966,6 @@
       <div><button data-a="sleep">sleep</button><button data-a="reset">reset</button></div>`;
     document.body.append(panel);
     const $ = (k) => panel.querySelector(`[data-k="${k}"]`);
-    // read-only snapshot for the console: bunny.state
-    window.bunny = { get state() { return { x, y, vx, vy, mood: mood(), trust: mind.trust, energy, held, running, asleep, eating, crouching, tumbling, sprintTarget, hideSide, onGround: onGround(), carrot: carrot && { x: carrot.x, landed: carrot.landed, thrown: carrot.thrown, carried: carrot.carried } }; } };
     const setTrust = (t) => { mind.trust = t; remember(); fear(); };
     $("trust").addEventListener("input", (e) => setTrust(+e.target.value));
     $("energy").addEventListener("input", (e) => { energy = +e.target.value; });

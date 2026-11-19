@@ -40,7 +40,7 @@
 html { background: var(--bg); transition: background 0.3s; }
 
 /* Scrollbar: just a thin rounded thumb, no track or arrows, in the page's colors */
-html { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
+html { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; scrollbar-gutter: stable; }  /* reserve the gutter so pages don't shift sideways when one scrolls and another doesn't */
 @supports not (scrollbar-color: auto) {   /* Safari */
   ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--scroll); border-radius: 10px; border: 3px solid var(--bg); }
@@ -250,7 +250,9 @@ body { position: relative; min-height: 100vh; box-sizing: border-box; }
 .bunny-debug input { width: 100%; margin: 0; }
 .bunny-debug button { font: inherit; margin: 0 4px 0 0; padding: 1px 5px; cursor: pointer; }
 .hare-body.tumbling { transform-origin: 50% 55%; }   /* spin around its middle while flying */
-.hare-body.cower .hare-sprite { scale: 1.06 0.86; transform-origin: 50% 100%; }   /* terrified: crouched low */
+/* scared in its corner: flattens as you come closer (--tuck 0..1, set by bunny2d.js); terrified starts lower */
+.hare-sprite { scale: calc(1 + 0.14 * var(--tuck, 0)) calc(1 - 0.32 * var(--tuck, 0)); transition: scale 0.2s ease-out; }
+.hare-body.cower .hare-sprite { scale: calc(1.06 + 0.12 * var(--tuck, 0)) calc(0.86 - 0.26 * var(--tuck, 0)); transform-origin: 50% 100%; }
 
 /* math (MathJax) */
 .math-display { margin: 1rem 0; overflow-x: auto; overflow-y: hidden; }
