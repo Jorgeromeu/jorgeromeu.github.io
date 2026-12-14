@@ -71,13 +71,13 @@ ${pages.map((p) => `  <url><loc>${SITE.url}${p.url}</loc></url>`).join("\n")}
 }
 
 function render(page) {
-  const md = readFileSync(join(SRC, page.md), "utf8");
+  const { data, body: md } = frontMatter(readFileSync(join(SRC, page.md), "utf8"));
   const dir = "/" + page.md.slice(0, page.md.lastIndexOf("/") + 1); // URL folder of the .md file
   const { text, math } = protectMath(md);
   let html = restoreMath(marked.parse(text), math);
   html = fixLinks(html, dir);
   html = videos(html);
-  html = layout(html, { projectList: page.projectList });
+  html = layout(html, { projectList: page.projectList, profile: data.photo ? { ...data, photo: new URL(data.photo, SITE.url + dir).pathname } : null });
 
   const h1 = strip(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] || "");
   const title = page.home ? SITE.name : `${h1} · ${SITE.name}`;
@@ -127,6 +127,20 @@ ${html}  </main>
 ${SITE.goatcounter ? `  <script data-goatcounter="https://${SITE.goatcounter}.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>\n` : ""}</body>
 </html>
 `;
+}
+
+// Optional front matter: flat `key: value` lines between `---` fences at the top of a page
+// (lines starting with # are comments). Returns the values and the Markdown after it.
+function frontMatter(md) {
+  const m = md.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  if (!m) return { data: {}, body: md };
+  const data = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (line.trim().startsWith("#") || i < 0) continue;
+    data[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return { data, body: md.slice(m[0].length) };
 }
 
 function personJsonLd() {
