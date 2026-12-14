@@ -86,22 +86,22 @@ export const CLIPS = {
     },
   },
   idle_playful: {
-    note: "playful and waiting for you: ears up and twitching, head tilting, a bouncy little shuffle and a flicking tail",
-    frames: 60, loop: true, game: "standing around while playful",
+    note: "playful and waiting for you: ears up, a slow head tilt, now and then an ear twitch, a little double bounce and a tail flick",
+    frames: 90, loop: true, game: "standing around while playful",
     knobs: {
       ears: { v: -14, min: -40, max: 20, label: "ears (− perk up)" },
-      tilt: { v: 8, min: 0, max: 20, label: "head tilt" },
-      bounce: { v: 0.02, min: 0, max: 0.06, step: 0.002, label: "bounce" },
-      tail: { v: 12, min: 0, max: 30, label: "tail flick" },
+      tilt: { v: 5, min: 0, max: 20, label: "head tilt" },
+      bounce: { v: 0.015, min: 0, max: 0.06, step: 0.002, label: "bounce" },
+      tail: { v: 10, min: 0, max: 30, label: "tail flick" },
     },
     tracks: {
-      head_roll: (f, k) => k.tilt * sin(2 * PI * f / 60),
-      ears: (f, k) => k.ears + 3 * sin(2 * PI * f / 30),
-      ear_spread: (f) => 8 * flash(f, 18, 2) - 6 * flash(f, 44, 2),     // quick ear twitches
-      ear_lag: (f) => 3 * cos(2 * PI * f / 30),
-      squash: (f, k) => 1 + k.bounce * abs(sin(2 * PI * f / 30)),
-      head_pitch: () => 6,
-      tail: (f, k) => k.tail * max(0, sin(2 * PI * f / 12)) ** 2,
+      head_roll: (f, k) => k.tilt * sin(2 * PI * f / 90),
+      ears: (f, k) => k.ears + 1.5 * sin(2 * PI * f / 45),
+      ear_spread: (f) => 5 * flash(f, 12, 2) - 4 * flash(f, 64, 2),     // the odd ear twitch
+      ear_lag: (f) => 2 * cos(2 * PI * f / 45),
+      squash: (f, k) => 1 + k.bounce * (flash(f, 32, 3) + flash(f, 40, 3)),   // one little double bounce
+      head_pitch: () => 4,
+      tail: (f, k) => k.tail * (flash(f, 52, 2) + flash(f, 58, 2)),            // and a tail flick
     },
   },
   hop: {
@@ -262,18 +262,18 @@ export const CLIPS = {
     frames: 48, loop: true, game: "held while friendly or playful",
     knobs: {
       ears: { v: -18, min: -40, max: 20, label: "ears (− perk up)" },
-      swing: { v: 7, min: 0, max: 20, label: "swing" },
+      swing: { v: 5, min: 0, max: 20, label: "swing" },
     },
     tracks: {
       plant: () => 0, rootY: () => 1.2,
       squash: () => 1.07, bend: () => -6, ears: (f, k) => k.ears, head_pitch: () => 4,
       pitch: (f, k) => k.swing * sin(2 * PI * f / 48),
-      ear_lag: (f) => -10 * cos(2 * PI * f / 48),
-      head_yaw: (f) => 15 * sin(2 * PI * f / 48 + 1.2),
-      hind: (f) => 8 + 8 * sin(2 * PI * f / 16),
-      front: (f) => 6 + 4 * sin(2 * PI * f / 16 + 2),
-      yaw: (f) => 8 * sin(2 * PI * f / 24),
-      tail: (f) => 10 * max(0, sin(2 * PI * f / 12)),
+      ear_lag: (f) => -6 * cos(2 * PI * f / 48),
+      head_yaw: (f) => 8 * sin(2 * PI * f / 48 + 1.2),
+      hind: (f) => 8 + 4 * sin(2 * PI * f / 32),
+      front: (f) => 6 + 2 * sin(2 * PI * f / 32 + 2),
+      yaw: (f) => 4 * sin(2 * PI * f / 48),
+      tail: (f) => 8 * flash(f, 30, 2),
     },
   },
   sprint: {
@@ -339,8 +339,8 @@ export class Animator {
           hind: -6 + k.kick * 0.9 * abs(sin(t * 9)), roll: k.tremble * sin(t * 40) });
         earT = k.ears;
       } else if (st.playful || st.mood === "friendly") {
-        Object.assign(p, { squash: 1.07, bend: -6, head_pitch: 4, hind: 8 + 8 * sin(t * 6), front: 6 });
-        lookYaw = 12 * sin(t * 1.3);
+        Object.assign(p, { squash: 1.07, bend: -6, head_pitch: 4, hind: 8 + 4 * sin(t * 6), front: 6 });
+        lookYaw = 8 * sin(t * 1.3);
         earT = knobValues("dangle_playful").ears;
       } else Object.assign(p, { squash: 1.05, bend: -4, hind: 6 + 6 * max(0, sin(t * 4)) ** 3, front: 5 });
       p.pitch = deg(st.swing);
@@ -412,11 +412,12 @@ export class Animator {
     let tilt = 0, flop = 0;
     if (!air && !st.held && !st.asleep && !scared && !focused && !st.eating) {
       if (st.playful) {
-        // playful: ears up and twitching, head tilting, a bouncy little shuffle, flicking tail
-        tilt = kp.tilt * sin(t * 0.8);
-        p.squash += kp.bounce * abs(sin(t * 4.5));
-        p.tail = (p.tail || 0) + kp.tail * max(0, sin(t * 5)) ** 2;
-        p.ear_spread = 8 * max(0, sin(t * 1.7)) ** 12 - 6 * max(0, sin(t * 1.3 + 2)) ** 12;   // quick ear twitches
+        // playful: the idle_playful clip (tilt, ear twitches, a little bounce, tail flick), on top of the rest
+        const c = sampleClip(CLIPS.idle_playful, (t * 30) % CLIPS.idle_playful.frames);
+        tilt = c.head_roll;
+        p.squash += c.squash - 1;
+        p.tail = (p.tail || 0) + c.tail;
+        p.ear_spread = c.ear_spread;
       } else if (st.mood === "friendly") {
         // friendly: relaxed and settled, ears eased back, slower, deeper breathing, a slight tilt
         p.squash -= 0.025; p.bend = (p.bend || 0) + 2;

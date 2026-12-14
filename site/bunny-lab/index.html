@@ -47,7 +47,6 @@
   }
   .nav button:hover, .list button:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
   .nav button[aria-current], .list button[aria-current] { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-  .nav small { margin-left: auto; color: var(--muted); }
   .side-scroll { flex: 1; overflow: auto; padding: 12px 8px; border-top: 1px solid var(--line); margin-top: 8px; }
   .side-scroll h2 { padding: 0 8px; }
   .list { list-style: none; margin: 0; padding: 0; }
@@ -72,10 +71,10 @@
   .stage .hint { position: absolute; left: 12px; top: 10px; pointer-events: none; }
   #reactStage { cursor: crosshair; }
   .card { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 12px; display: grid; gap: 10px; }
-  .card h3 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 8px; }
-  .card h3 .sp { flex: 1; }
+  .card h3 { margin: 0; font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
   .controls label { display: inline-flex; gap: 6px; align-items: center; }
+  .controls.bar { justify-content: space-between; margin-bottom: 12px; }
   button.btn {
     font: inherit; font-size: 13px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--panel); color: inherit; cursor: pointer;
@@ -122,16 +121,13 @@
 <body>
 <main>
   <aside>
-    <header>
-      <h1>Bunny lab</h1>
-      <div class="muted">clips: <code>assets/bunny-anims.js</code></div>
-    </header>
+    <header><h1>Bunny lab</h1></header>
     <nav class="nav" id="nav">
-      <button data-view="overview">Overview <small>all clips</small></button>
-      <button data-view="clip">Clips <small>scrub &amp; tweak</small></button>
-      <button data-view="react">Reactions <small>mouse</small></button>
-      <button data-view="play">Play <small>the game</small></button>
-      <button data-view="rig">Rig <small>weights</small></button>
+      <button data-view="overview">Overview</button>
+      <button data-view="clip">Clips</button>
+      <button data-view="react">Reactions</button>
+      <button data-view="play">Play</button>
+      <button data-view="rig">Rig</button>
     </nav>
     <div class="side-scroll">
       <div id="sideClips"><h2>Clips</h2><ul class="list" id="clipList"></ul></div>
@@ -146,9 +142,9 @@
 
   <!-- ============================================================ overview -->
   <section class="view" id="overview">
-    <div class="controls" style="margin-bottom:12px">
+    <div class="controls bar">
       <span class="muted">Every clip, looping. Click one to scrub and tweak it.</span>
-      <label style="margin-left:auto">speed <input type="range" id="gridSpeed" min="0.1" max="2" step="0.05" value="1"></label>
+      <label>speed <input type="range" id="gridSpeed" min="0.1" max="2" step="0.05" value="1"></label>
     </div>
     <div class="grid-wrap" id="gridWrap">
       <div class="grid" id="grid"></div>
@@ -183,7 +179,7 @@
       </div>
       <div class="col">
         <div class="card">
-          <h3>Tweak <span class="sp"></span><button class="btn" id="clipReset">reset</button></h3>
+          <h3>Tweak<button class="btn" id="clipReset">reset</button></h3>
           <div id="gameNote" class="muted"></div>
           <div class="sliders" id="knobs"></div>
           <details id="offsetsBox">
@@ -231,12 +227,12 @@
           </div>
         </div>
         <div class="card">
-          <h3>Neck limits <span class="sp"></span><button class="btn" id="neckReset">reset</button></h3>
+          <h3>Neck limits<button class="btn" id="neckReset">reset</button></h3>
           <div class="muted">the head eases into these, wherever the cursor is; past them it turns around (after a moment)</div>
           <div class="sliders" id="neckKnobs"></div>
         </div>
         <div class="card" id="reactKnobsCard">
-          <h3>Tweak <span class="sp"></span><span class="muted" id="reactKnobsClip"></span></h3>
+          <h3>Tweak<span class="muted" id="reactKnobsClip"></span></h3>
           <div class="sliders" id="reactKnobs"></div>
         </div>
         <div class="card">
@@ -266,7 +262,7 @@
         <div class="muted" id="rigLegend"></div>
       </div>
       <div class="card">
-        <h3>Pose <span class="sp"></span><button class="btn" id="poseReset">reset</button></h3>
+        <h3>Pose<button class="btn" id="poseReset">reset</button></h3>
         <div class="muted">double-click a slider to zero it</div>
         <div class="sliders" id="sliders"></div>
       </div>

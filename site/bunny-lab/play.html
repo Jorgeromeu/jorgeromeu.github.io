@@ -23,7 +23,6 @@
 <link rel="stylesheet" href="/assets/style.css">
 <style>
   .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 16px; font-size: 14px; }
-  .bar button { font: inherit; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; }
   .bar label { display: inline-flex; gap: 6px; align-items: center; }
   .bar .muted { color: var(--muted); font-size: 12px; }
   .embed .bar { display: none; }
@@ -36,9 +35,9 @@
 <body>
   <div class="bar">
     <a href="./">← bunny lab</a>
-    <button id="theme"></button>
-    <label><input type="checkbox" id="mirror" checked> mirror trick when turning</label>
-    <span class="muted">Same bunny as the site: grab, throw, pet, <kbd>K</kbd> drops a carrot. The panel on the left sets its mood.</span>
+    <label><input type="checkbox" id="dark"> dark</label>
+    <label title="when turning around, rotate only to face the viewer and draw the rest mirrored"><input type="checkbox" id="mirror" checked> mirror trick</label>
+    <span class="muted">grab, throw, pet · <kbd>K</kbd> drops a carrot · the panel on the left sets its mood</span>
   </div>
   <canvas id="view3d"></canvas>
   <script src="/assets/bunny2d.js"></script>
@@ -49,8 +48,8 @@
   const root = document.documentElement;
   const $ = (id) => document.getElementById(id);
   const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-  const setTheme = (t) => { root.dataset.theme = t; $("theme").textContent = t === "dark" ? "dark · switch to light" : "light · switch to dark"; save("theme", t); };
-  $("theme").onclick = () => setTheme(root.dataset.theme === "dark" ? "light" : "dark");
+  const setTheme = (t) => { root.dataset.theme = t; $("dark").checked = t === "dark"; save("theme", t); };
+  $("dark").onchange = () => setTheme($("dark").checked ? "dark" : "light");
   if (!root.classList.contains("embed")) setTheme(root.dataset.theme || "light");   // embedded: the lab sets it
   try { $("mirror").checked = localStorage.getItem("bunny-play-mirror") !== "0"; } catch {}
   $("mirror").onchange = () => save("bunny-play-mirror", $("mirror").checked ? "1" : "0");
